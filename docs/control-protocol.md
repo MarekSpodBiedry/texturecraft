@@ -338,7 +338,7 @@ texturecraft --control 7878
 
 Loopback TCP (`127.0.0.1` only), one JSON object per line each way. Requests are
 `{"id", "method", "params"}`; replies are `{"id", "ok": true, "result"}` or
-`{"id", "ok": false, "error"}`. Requests are limited to 8 MiB.
+`{"id", "ok": false, "error"}`. Requests are limited to 8 MiB once authenticated (1 MiB before), replies to 8 MiB. The server is the framework's (`craft::automation::server`); a connection idle for 30 seconds is closed, and `texturecraft-cli mcp --bridge` reconnects once when that happens.
 
 **Authentication.** The first request on every connection must be
 
@@ -355,7 +355,7 @@ stays off: set `TEXTURECRAFT_CONTROL_TOKEN` instead. Clients (`texturecraft-cli 
 only read a token file that is a regular file owned by them with no group or other permissions.
 
 A connection must authenticate within 10 seconds. Any other first request, or a wrong token, is
-refused and the connection closed. At most 16 connections are served at once.
+refused and the connection closed. At most 16 connections are served at once. The `auth` reply is `{"id", "ok": true, "result": {"authenticated": true}}`.
 
 Scripted runs (agents, recordings, tests) can set `TEXTURECRAFT_NO_PREFS` (any value) so the app
 neither reads nor overwrites the user's saved layout and settings: it starts from the defaults and
@@ -366,7 +366,7 @@ keeps its state in a throwaway file.
 | `ping` | | `"pong"` |
 | `command.run` | `{id, params?}` | the command's JSON result |
 | `command.list` | `{filter?}` | `[{id, label, menu, shortcut, params, enabled}]` |
-| `session.inspect` | | project, mesh, texture sets, layer stack, tool, camera, display, history, `memoryBytes` (paint, composites, band cache and UV geometry), `geometryBytes` (UV lookup, covered tiles and materialized display padding) |
+| `session.inspect` | | project, mesh (including `mesh.uvSets`, the working layout plus additional glTF or GLB UV sets), texture sets, layer stack, tool, camera, display, history, `memoryBytes` (paint, composites, band cache and UV geometry), `geometryBytes` (UV lookup, covered tiles and materialized display padding) |
 | `ui.inspect` | | UI state, viewport rect, fps, bake progress (`baking`, 0..1), the running bake's stage (`bakeStatus`, e.g. "Baking Ambient Occlusion (2/4)") and live preview (`bakePreview`, see *Live bake preview*), toasts, `titleBar` (who draws the title bar this run: `app`, `integrated` on macOS, or `system`), `shaderCompile` (while GPU shaders compile: `done` and `total` of the round and whether the notice shows its first-time `hint`; null otherwise) |
 | `ui.menu.list` | | the menu catalog: `{menu, submenu, label, id, shortcut, implemented, enabled, checked}` |
 | `ui.menu.invoke` | `{id}` | behaves like a menu click (may open a window; `ui.resetUi` opens its question; `file.exportMesh` opens the Mesh Export Options prompt, whose Export asks for the file; `ui.view.export` opens the right bar's Export panel). `{"id": "ui.layout.apply", "name": "<layout>"}` switches to a legacy named panel layout (still accessible through assigned shortcuts) (panels only; mode, zoom and wireframes stay) and errors when no layout has that name. `ui.layout.save` still saves the active mode; `ui.layout.save.painting`, `ui.layout.save.rendering` and `ui.layout.save.baking` ask where to save only that mode's panels and view arrangement as a JSON file (without preferences or recent projects); loading preserves the other modes, `ui.layout.load` asks for one to load ("Load UI Layout"); `ui.toolbar.docks` and `ui.toolbar.tools` show or hide the right bar and the painting tools; the disabled Snooze Autosave button and the Resources Updater button (enabled while a project is open) stay visible when Tools is off; `ui.view.renderer` toggles the Renderer Settings panel (Rendering Mode only). `{"id": "ui.layout.swap"}` swaps the 3D and 2D views of the split layout (F4) |
@@ -381,8 +381,25 @@ keeps its state in a throwaway file.
 | `viewport.screenshot` | `{view?: "3d" \| "2d"}` | `{width, height, png}` (PNG, base64) |
 | `ui.screenshot` | | `{width, height, png}` of the whole window, after the next frame |
 | `ui.resize` | `{width, height}` | Sets the window's inner size in points (640–7680), leaving maximized state; for recordings and screenshots at a fixed size |
+| `ui.find` | `{name, role?, within?, index?}` | The description of the control with that accessible name (its role, state, rect and value) from the window's accessibility tree (framework method) |
+| `ui.click`, `ui.move`, `ui.drag`, `ui.wheel`, `ui.release`, `ui.focus`, `ui.key`, `ui.type`, `ui.ime`, `ui.capsLock` | the input's point, button, keys or text | Synthetic input through the real frame loop (framework methods); the reply waits until the input was handled |
+| `ui.drop` | `{paths, hover_only?, x?, y?}` | Hovers files over the point and drops them, as a drop from the file manager (framework method). Refused on a held agent channel |
+| `ui.pick` | exactly one of `{files: [path]}`, `{folder}`, `{save}`, `{cancel: true}` | Answers the file picker that is waiting (`ui.inspect` `pick` shows it). Paths are refused on a held agent channel |
+| `ui.dialog.set`, `ui.dialog.confirm`, `ui.dialog.cancel` | `{dialog, field?, value?, fields?, choice?}` | Fills, confirms or cancels an open dialog by its id (`ui.inspect` `dialogs` lists them; framework methods) |
+| `ui.banner` | `{key}` (`null` hides it) | Shows one of the fixed banners by key, for recordings and tests |
+| `ui.pbr.open` | `{path}` or `{files}` | Scans a PBR texture folder or files and opens the PBR import dialog on the result (an error notice when nothing is found). Refused on a held agent channel |
+| `ui.eyedropper` | `{bar}` | Arms the eyedropper of the colour bar with that persistent id (as `ui.find` lists it), as its eyedropper button does |
+| `ui.export.drop` | `{output, channel, source}` | A source dropped on channel `channel` (RGB, R, G, B, A or L) of output map `output` of the export template being edited, as a drop on the swatch |
+| `ui.update.status` | `{status: "available" \| "none" \| "error", version?}` | Starts an update check now that finds that answer, without the network (desktop only) |
+| `ui.resources.check` | | Checks the project's resource files for changes now, as the Resources Updater does on its schedule (desktop only) |
+| `debug.holdProgress` | `{kind, fraction}` | Holds the status bar's progress of `kind` at `fraction` (0 to 1, `null` for no fraction) until `{kind: null}` |
+| `debug.holdPreviews` | `{on}` | `true` holds thumbnail and preview jobs, `false` lets them finish |
+| `debug.previewGpuError` | `{id, error}` | Reports a GPU error from the preview device `id`, as a real one would show |
+| `debug.renderFault` | `{kind: "gpuTrace" \| "cpuRender", error}` | The renderer fails with `error`, as a real failure would show |
 | `debug.paintTest` | `{from: [x, y], to: [x, y], frames?: 120}` | Paints a straight stroke through the real frame loop (viewport pixels, one point per frame) for performance work |
 | `debug.frames` | | Frame timing since the last call (then cleared): `{frames, intervalMs, uiMs, syncMs, logicMs}` each `{avg, p95, max}`; `syncMs` is compositing plus display tile conversion, `logicMs` input, control requests and scripted strokes before the UI is built; `worst` breaks down the slowest frame; `strokeEnd` lists the frame that committed a `debug.paintTest` stroke and the one after it (null without one) |
+
+Window > Hide UI's menu id is `window.toggle_panels`. The old id `ui.hideUi` stays an alias for `ui.menu.invoke`, and a saved shortcut on it moves to the new id.
 
 The empty-project menus keep Recent Projects openable with Clear disabled when the list is empty.
 `ui.recent.clear` clears that list. More Save Options is disabled until a project is open.
@@ -395,11 +412,18 @@ and the dialog explains that asset-library import is not available yet.
 
 Settings > General > Recent Projects limit controls the retained history (default 10, range 0–100; 0 disables history). Automation uses `ui.set {"prefs":{"recent_projects_limit":10}}`. A lower limit trims the oldest paths immediately.
 
+For glTF and GLB, `session.inspect` reports `mesh.uvSetLimitReached` when a primitive
+reaches the reader's limit of eight UV sets. The source may have more sets than the reader
+returned. `mesh.uvSets` counts the layouts available on the project's source mesh.
+On project open, `mesh.omittedUvSets` counts additional decoded layouts that exceeded
+the file work memory budget. TextureCraft logs a warning, keeps the working layout and
+preserves the original mesh bytes. Reopen with more memory to load those layouts.
+
 Example session:
 
 ```text
 > {"id":0,"method":"auth","params":{"token":"3f9c…"}}
-< {"id":0,"ok":true}
+< {"id":0,"ok":true,"result":{"authenticated":true}}
 > {"id":1,"method":"command.run","params":{"id":"layer.add.fill","params":{"color":"#336699","roughness":0.2}}}
 < {"id":1,"ok":true,"result":{"layer":7}}
 > {"id":2,"method":"command.run","params":{"id":"mask.add.black"}}
@@ -616,6 +640,13 @@ With `rebuildUvs: true`, the project file saves the generated layout. Reopening 
 Replies are capped: 8 MiB of JSON, 5 MiB per PNG, 256 batch steps. Stroke points and render
 sizes share one space: the default render size is the session viewport (1280×800), so
 `paint_stroke` points can be read straight off a `viewport_render` image.
+
+Lasso fill is available as the engine command `tool.lassoFill` via `command_run` and the CLI.
+Pass at least three `points` in viewport pixels (optionally with `viewport: [width, height]`)
+or three `uvPoints` in texture coordinates. The command closes the loop, fills the selected
+paint layer or layer mask with the current brush material or mask value, and returns
+`filledTiles`. A fill makes one Undo step without changing the selected tool. Finish any
+active brush stroke or Quick Mask edit first. This command does not add a toolbar gesture.
 
 A typical agent run: `project_new {"mesh": "sphere"}` → `command_run layer.add.fill
 {"color": "#336699", "roughness": 0.2}` → `bake {"resolution": 512}` → `command_run
@@ -1116,6 +1147,15 @@ when a signal ends the process. Errors are `error: <message>` on stderr. `--vers
 stderr and exit 2. `info`, `run`, `batch` and `bake` print JSON because agents read it; `commands --json` prints the
 list as JSON where it prints a table without it.
 
+- **Mesh inspection.** `info model.glb` and `info model.gltf` run the full mesh importer before printing
+  JSON. The report includes import warnings and working UV diagnostics. The importer also retains
+  additional UV sets even though the JSON omits their coordinates. If those sets exceed the
+  "Max RAM for file work" budget, the CLI prints no JSON, writes the read error to stderr and
+  exits with status 1.
+- **Project inspection.** `info project.tcraft` reports the saved project and checks the original embedded
+  mesh for the `uv` report. Built-in meshes have no embedded file and return `uv: null`. If the project
+  opens but the UV report fails, the CLI still prints the inspection with `uv: null`, writes the error
+  to stderr and exits with status 1.
 - **Environment.** `TEXTURECRAFT_CONTROL_TOKEN` is the one variable the CLI reads for a flag (`mcp --bridge`'s
   `--token`; `serve --port` reads it for its own token). The flag wins, an empty or blank variable counts as unset,
   and `--help` never shows its value. No variable grants file access (roots come from `--read-root`/`--write-root`)
