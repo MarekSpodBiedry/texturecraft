@@ -2,7 +2,7 @@
 //! file (and collection) in the system's font folders, read from each file's `name` table only,
 //! so listing hundreds of fonts stays quick. Native only; the browser has no font folders.
 
-use craft_font_catalog::{FontEnv, font_store_dir};
+use craft::font_catalog::{FontEnv, font_store_dir};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -167,7 +167,7 @@ fn name_string(table: &[u8], id: u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_font_catalog::Os;
+    use craft::font_catalog::Os;
 
     #[test]
     fn font_folders_include_the_craft_font_store() {
