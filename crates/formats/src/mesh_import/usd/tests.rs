@@ -738,3 +738,20 @@ fn usdz_entry_over_the_byte_limit_is_refused() {
     assert_eq!(crate::mesh_import::zip_entry_within(&mut zip, "big.bin", 100).map(|d| d.len()), Some(100));
     assert!(crate::mesh_import::zip_entry_within(&mut zip, "big.bin", 99).is_none());
 }
+
+#[test]
+fn usdz_refused_texture_is_not_replaced_by_a_root_file_of_the_same_name() {
+    let mut writer = craft::zip::Writer::new();
+    writer.add_stored_aligned("sub/a.png", b"beside the layer", 64).unwrap();
+    writer.add_stored_aligned("a.png", b"at the root", 64).unwrap();
+    writer.add_stored_aligned("b.png", b"only at the root", 64).unwrap();
+    let mut pkg = writer.finish().unwrap();
+    // A changed byte fails the checksum: the entry is there but is refused on read
+    let at = pkg.windows(16).position(|w| w == b"beside the layer").unwrap();
+    pkg[at] = b'B';
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(pkg.as_slice())).unwrap();
+    let mut package = super::Package { zip, dir: "sub".to_string() };
+
+    assert_eq!(package.asset("a.png"), None);
+    assert_eq!(package.asset("b.png").as_deref(), Some(&b"only at the root"[..]));
+}
