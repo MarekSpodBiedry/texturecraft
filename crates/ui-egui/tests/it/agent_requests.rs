@@ -76,6 +76,16 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     }
     assert!(agent(app, "ui.menu.invoke", json!({"id": "brush.preset.store"}))["error"].as_str().is_some_and(|e| e.contains("libraries")));
     assert!(app.session.brush_presets.find("Agent ink").is_none());
+    // A menu item that would create a folder before its file dialog is refused, and creates nothing.
+    app.samples_folder = outside.join("Samples");
+    for id in ["project.sample", "ui.saveAsTemplate", "ui.layout.save", "ui.layout.save.painting"] {
+        let r = agent(app, "ui.menu.invoke", json!({"id": id}));
+        assert!(r["error"].as_str().is_some_and(|e| e.contains("outside the agent folders")), "{id}: {r}");
+    }
+    assert!(!outside.join("Samples").exists());
+    // The menu's Reimport Mesh would read the file the project names; the file tool stays in the folders.
+    let r = agent(app, "ui.menu.invoke", json!({"id": "file.reimportMesh"}));
+    assert!(r["error"].as_str().is_some_and(|e| e.contains("mesh_reimport")), "{r}");
 
     // Inside the folder: saved there, and the window keeps the file's real path for Save and the title.
     let saved = agent(app, "project.save", json!({"path": "made"}));
